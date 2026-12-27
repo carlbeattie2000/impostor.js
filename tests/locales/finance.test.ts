@@ -1,11 +1,11 @@
-import { expect, expectTypeOf, test } from "vitest";
+import { expect, expectTypeOf, test, vi } from "vitest";
 
-import enGBData from "../../src/data/locales/en_GB.js";
+import data from "../../src/data/locales/en_GB.js";
 import FinanceLocale from "../../src/locales/finance.js";
 
 import type { TransactionObject } from "../../src/types/locales.js";
 
-const testFinance = new FinanceLocale(enGBData.finance);
+const testFinance = new FinanceLocale(data.finance);
 
 test("select random bank from banks list", () => {
   const bank = testFinance.bank();
@@ -98,9 +98,45 @@ test("generate random list of transaction objects", () => {
   const transactionObjects = testFinance.transactionObjects();
 
   expectTypeOf(transactionObjects).toMatchTypeOf<TransactionObject[]>();
-  expect(transactionObjects.length).toBeGreaterThan(0);
+  expect(transactionObjects).toHaveLength(10);
   expect(transactionObjects[0]).toHaveProperty("date");
+  transactionObjects.slice(1).forEach((transaction, index) => {
+    expect(transaction.oldBalance).toBe(transactionObjects[index]?.newBalance);
+  });
 });
+
+test("carry a refund and subsequent debits through the same statement", () => {
+  const finance = new FinanceLocale(data.finance);
+  vi.spyOn(finance, "balance").mockImplementation((max = 0) => max);
+  vi.spyOn(finance, "randomInt")
+    .mockReturnValueOnce(0)
+    .mockImplementation(({ max = 0 } = {}) => (max === 100 ? 99 : 0));
+
+  expect(finance.transactionObjects(3, 10.01)).toMatchObject([
+    { oldBalance: 10.01, IN: 3.33, OUT: 0, newBalance: 13.34 },
+    { oldBalance: 13.34, IN: 0, OUT: 3.33, newBalance: 10.01 },
+    { oldBalance: 10.01, IN: 0, OUT: 3.33, newBalance: 6.68 },
+  ]);
+});
+
+test("handle empty statements and balances smaller than one cent per entry", () => {
+  expect(testFinance.transactionObjects(0)).toEqual([]);
+  expect(testFinance.transactionObjects(1, 0)).toMatchObject([
+    { oldBalance: 0, newBalance: 0 },
+  ]);
+  testFinance.transactionObjects(3, 0.02).forEach((transaction) => {
+    expect(transaction).toMatchObject({ oldBalance: 0.02, newBalance: 0.02 });
+  });
+});
+
+test.each([-1, NaN, Infinity, Number.MAX_SAFE_INTEGER])(
+  "reject an invalid opening balance of %s",
+  (balance) => {
+    expect(() => testFinance.transactionObjects(2, balance)).toThrow(
+      RangeError,
+    );
+  },
+);
 
 test("generate random list of transaction string", () => {
   const transactionStrings = testFinance.transactionStrings();

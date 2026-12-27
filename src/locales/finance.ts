@@ -6,6 +6,11 @@ import type {
   TransactionObject,
 } from "../types/locales.js";
 
+const DEFAULT_MAX_ACCOUNT_BALANCE = 40000;
+const DEFAULT_REFUND_WEIGHT = 10;
+// Leave enough precision for cent rounding even if refunds double the balance.
+const MAX_OPENING_BALANCE = 2 ** 44;
+
 export default class FinanceLocale extends Base {
   financeData: Finance;
 
@@ -111,15 +116,14 @@ export default class FinanceLocale extends Base {
     return this.randomFloat(max);
   }
 
-  transactionObject(
-    refundWeight = 10,
-    maxAccountBalance = 40000,
+  private createTransaction(
+    oldBalance: number,
+    refundWeight: number,
+    maxAmount = oldBalance,
   ): TransactionObject {
     const refundChance = this.randomInt({ max: 100 });
     const isRefund = refundWeight >= 100 ? true : refundChance <= refundWeight;
-
-    const oldBalance = this.balance(maxAccountBalance);
-    const amount = this.balance(oldBalance);
+    const amount = this.balance(maxAmount);
 
     return {
       date: this.randomStringFormatter("MM/DD/YYYY"),
@@ -135,16 +139,52 @@ export default class FinanceLocale extends Base {
     };
   }
 
+  transactionObject(
+    refundWeight = DEFAULT_REFUND_WEIGHT,
+    maxAccountBalance = DEFAULT_MAX_ACCOUNT_BALANCE,
+  ): TransactionObject {
+    return this.createTransaction(
+      this.balance(maxAccountBalance),
+      refundWeight,
+    );
+  }
+
   transactionString(): string {
     return this.randomArrayElement<string>(
       this.financeData.transactionDescriptions,
     );
   }
 
-  transactionObjects(size = 10): TransactionObject[] {
-    return new Array<TransactionObject>(size)
-      .fill({} as TransactionObject)
-      .map((_) => this.transactionObject());
+  /** Generate a statement from one supplied or randomly chosen opening balance. */
+  transactionObjects(size = 10, openingBalance?: number): TransactionObject[] {
+    const transactions = new Array<TransactionObject>(size);
+    if (size === 0) return transactions;
+
+    const initial = openingBalance ?? this.balance(DEFAULT_MAX_ACCOUNT_BALANCE);
+    if (
+      !Number.isFinite(initial) ||
+      initial < 0 ||
+      initial > MAX_OPENING_BALANCE
+    ) {
+      throw new RangeError(
+        `Opening balance must be between 0 and ${MAX_OPENING_BALANCE}`,
+      );
+    }
+
+    // Round down in cents so even a statement of maximum debits cannot overdraw.
+    const cents = Math.round(initial * 100);
+    const maxAmount = Math.floor(cents / size) / 100;
+    let balance = cents / 100;
+    for (let i = 0; i < size; i += 1) {
+      const transaction = this.createTransaction(
+        balance,
+        DEFAULT_REFUND_WEIGHT,
+        maxAmount,
+      );
+      transactions[i] = transaction;
+      balance = transaction.newBalance;
+    }
+    return transactions;
   }
 
   transactionStrings(size = 10): string[] {
